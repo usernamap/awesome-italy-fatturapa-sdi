@@ -2,10 +2,10 @@
 
 A curated pure-documentation developer & FinOps reference for **Italian FatturaPA v1.2 (`FPR12` / `FPA12` — Sistema di Interscambio SdI)**, **Partita IVA / Codice Fiscale validation**, **cross-border Peppol BIS 3.0 UBL / Factur-X conversion**, and **ISO 20022 SEPA XML (`pain.001`, `pain.008`, `camt.053`)**.
 
-> **Free Stateless Tools, REST API (OpenAPI 3.1) & Remote MCP (26 Read-Only Tools)**:
+> **BLTECH tools, REST API and [27 MCP tools](https://compliance.bltech.tech/docs/mcp)**
 > - **Visual FatturaPA v1.2 XML Viewer & Converter -> ERP JSON / Peppol UBL / Printable PDF/A-3**: [Lettore Fattura Elettronica XML](https://compliance.bltech.tech/it/lettore-fattura-elettronica-xml)
 > - **Partita IVA, Live EU VIES Art. 138 & OpenPeppol Checker**: [Verifica Partita IVA, VIES & Peppol IT](https://compliance.bltech.tech/it/verifica-partita-iva-vies-peppol) · [Italian VAT Check-Digit Spec (`/vat/it`)](https://compliance.bltech.tech/vat/it)
-> - **API Docs & 1-Click Cursor/VS Code Remote MCP**: [27 REST Endpoints](https://compliance.bltech.tech/docs/api) · [Remote MCP Setup](https://compliance.bltech.tech/docs/mcp) · [Live Status & GDPR Trust Center](https://compliance.bltech.tech/status)
+> - **API Docs & MCP configuration**: [REST examples](https://compliance.bltech.tech/docs/api) · [Remote MCP Setup](https://compliance.bltech.tech/docs/mcp) · [Service status](https://compliance.bltech.tech/status)
 
 ---
 
@@ -23,22 +23,52 @@ A curated pure-documentation developer & FinOps reference for **Italian FatturaP
 
 ---
 
-## 2. Copy-Paste Zero-Dependency API Examples
+## 2. Try a FatturaPA conversion
 
-### Parse FatturaPA v1.2 XML -> Canonical ERP JSON (cURL)
+**Prova con una fattura di esempio.** Nel [lettore italiano](https://compliance.bltech.tech/it/lettore-fattura-elettronica-xml), seleziona **Carica Esempio FatturaPA v1.2**. Confronta il totale e il saldo con il documento originale. La conversione non invia la fattura allo SdI.
+
+BLTECH gestisce il servizio. Puoi provare senza chiave. [Consulta limiti e prezzi](https://compliance.bltech.tech/pricing) prima di elaborare un lotto.
+
+### Read the sample XML as JSON
+
+[Download the synthetic XML](https://github.com/usernamap/eu-b2b-compliance-mcp/blob/v2.28.8/examples/sample-fatturapa-v12.xml) and save the raw file as `sample-fatturapa-v12.xml`. The examples send that file to BLTECH. Inspect the returned `valid` field before using the extracted data.
+
 ```bash
-curl -sS -X POST https://compliance.bltech.tech/v1/parse/einvoice \
+curl -q -fsS -X POST https://compliance.bltech.tech/v1/parse/einvoice \
   -H "Content-Type: application/xml" \
-  --data-binary @IT00743110157_00001.xml
+  --data-binary @sample-fatturapa-v12.xml
 ```
 
-### Convert Italian FatturaPA v1.2 XML -> Printable Hybrid PDF/A-3 (+ Vector EPC SEPA QR)
-```bash
-curl -sS -X POST https://compliance.bltech.tech/v1/convert/einvoice \
-  -H "Content-Type: application/json" \
-  -H "Accept: application/pdf" \
-  -o fattura_leggibile_pdfa3.pdf \
-  -d '{"xml":"<p:FatturaElettronica ...>...</p:FatturaElettronica>","target_format":"pdfa3"}'
+### Convert FatturaPA to a printable PDF in Python
+
+Use the same complete XML file as above. The request sends the full XML file to BLTECH. Use UTF-8 encoded test XML. This example keeps the payment QR code off, checks for a successful PDF response and refuses to replace an existing file. Check the invoice details before using the result.
+
+```python
+import http.client
+import json
+from pathlib import Path
+
+def convert_example(source, destination):
+    if destination.exists():
+        raise FileExistsError(destination)
+    xml = source.read_text(encoding="utf-8-sig")
+    payload = {"xml": xml, "target_format": "pdfa3", "include_epc_qr": False}
+    conn = http.client.HTTPSConnection("compliance.bltech.tech", timeout=20)
+    try:
+        conn.request("POST", "/v1/convert/einvoice", json.dumps(payload),
+                     {"Content-Type": "application/json", "Accept": "application/pdf"})
+        res = conn.getresponse()
+        if res.status != 200 or res.headers.get_content_type() != "application/pdf":
+            raise ValueError(f"Conversion refused (HTTP {res.status})")
+        pdf = res.read()
+    finally:
+        conn.close()
+    if not (pdf.startswith(b"%PDF-") and pdf.rstrip().endswith(b"%%EOF")):
+        raise ValueError("Invalid or incomplete PDF response")
+    with destination.open("xb") as out:
+        out.write(pdf)
+
+convert_example(Path("sample-fatturapa-v12.xml"), Path("sample-fatturapa-v12.pdf"))
 ```
 
 ---
